@@ -98,7 +98,7 @@ export default function WhatsappSetupPage() {
       })
       const json = await res.json()
       if (!res.ok) throw new Error(json.error || 'Falha ao desconectar')
-      setDisconnectResults(prev => ({ ...prev, [bot.id]: { success: true, message: json.message, steps: json.results?.steps || [] } }))
+      setDisconnectResults(prev => ({ ...prev, [bot.id]: { success: true, message: json.message, steps: json.results?.steps || [], waba: json.waba_cleanup || null } }))
       setTimeout(() => window.location.reload(), 3000)
     } catch (e) {
       setDisconnectResults(prev => ({ ...prev, [bot.id]: { success: false, message: e.message } }))
@@ -187,13 +187,29 @@ export default function WhatsappSetupPage() {
                   ))}
                 </div>
               )}
-              {disconnectResults[bot.id].success && <div style={{ fontSize: 11, color: '#64748b', marginTop: 8 }}>A página será recarregada automaticamente...</div>}
+              {disconnectResults[bot.id].waba?.manual_required && (
+                <div style={{ marginTop: 10, padding: '10px 12px', borderRadius: 8, background: 'rgba(245,158,11,0.1)', border: '1px solid rgba(245,158,11,0.3)', color: '#f59e0b' }}>
+                  <b>⚠️ Falta 1 passo na Meta</b>
+                  <div style={{ fontSize: 12, color: '#94a3b8', marginTop: 4, lineHeight: 1.6 }}>
+                    O número {disconnectResults[bot.id].waba.display_phone_number || ''} saiu do ar, mas continua vinculado à sua conta do WhatsApp Business. A Meta não permite excluir número por API — sem excluir, o número não pode ser usado no WhatsApp Business App.
+                  </div>
+                  <ol style={{ margin: '6px 0 8px 16px', fontSize: 12, color: '#94a3b8', lineHeight: 1.7 }}>
+                    {(disconnectResults[bot.id].waba.manual_steps || []).map((st, i) => <li key={i}>{st}</li>)}
+                  </ol>
+                  <a href={disconnectResults[bot.id].waba.manual_url} target="_blank" rel="noreferrer"
+                    style={{ display: 'inline-block', background: '#f59e0b', color: '#0b1220', fontWeight: 700, fontSize: 12, padding: '7px 12px', borderRadius: 8, textDecoration: 'none' }}>
+                    Abrir WhatsApp Manager
+                  </a>
+                </div>
+              )}
+              {disconnectResults[bot.id].success && !disconnectResults[bot.id].waba?.manual_required && <div style={{ fontSize: 11, color: '#64748b', marginTop: 8 }}>A página será recarregada automaticamente...</div>}
             </div>
           )}
           <div style={{ marginTop: 12, paddingTop: 12, borderTop: '1px solid var(--border-soft)', color: '#64748b', fontSize: 12, lineHeight: 1.6 }}>
-            💡 Ao desconectar, o número é liberado da plataforma Arkiel e o bot vinculado a ele é excluído (o histórico de conversas fica na sua conta).<br/>
+            💡 Ao desconectar, o bot vinculado ao número é excluído (o histórico de conversas fica na sua conta).<br/>
+            <b style={{ color: '#94a3b8' }}>O número continua na sua conta do WhatsApp Business</b> — a Meta não permite remover número por API. Para reutilizar o mesmo número no app, exclua em WhatsApp Manager → Números de telefone.<br/>
             <b style={{ color: '#94a3b8' }}>Prazos para reutilizar:</b><br/>
-            • <b>App oficial do WhatsApp</b> — geralmente em algumas horas<br/>
+            • <b>App oficial do WhatsApp</b> — depois de excluir no WhatsApp Manager, geralmente em algumas horas<br/>
             • <b>Recadastrar em outra conta de API</b> — até 24h (em casos raros, a Meta pode segurar até 30 dias)
           </div>
         </div>
@@ -238,6 +254,11 @@ export default function WhatsappSetupPage() {
             <li>⚠️ Abra o WhatsApp Business App no celular pelo menos uma vez a cada 13 dias</li>
             <li>⚠️ Sem selo de verificação (OBA) e sem chamadas pela API nesse modo; envio limitado a 20 msg/s</li>
           </ul>
+          <div style={{ marginBottom: 14, padding: '10px 12px', borderRadius: 8, background: 'rgba(245,158,11,0.1)', border: '1px solid rgba(245,158,11,0.25)', fontSize: 12.5, color: '#f59e0b', lineHeight: 1.6 }}>
+            <b>Antes de conectar:</b> se esse número já foi usado no Assistente Ark, ele continua vinculado à sua conta do WhatsApp Business (a Meta não remove número por API). Exclua ele em{' '}
+            <a href="https://business.facebook.com/latest/whatsapp_manager/phone_numbers/" target="_blank" rel="noreferrer" style={{ color: '#fbbf24', fontWeight: 700 }}>WhatsApp Manager → Números de telefone</a>{' '}
+            e cadastre no app — senão o app responde "número temporariamente indisponível".
+          </div>
           <WhatsAppEmbeddedSignup
             botId={null}
             variant="coexistence"

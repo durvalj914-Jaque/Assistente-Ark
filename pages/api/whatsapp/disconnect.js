@@ -12,6 +12,7 @@
  * Requer: sessão autenticada (usuário dono do bot)
  */
 import { supabase, supabaseAdmin } from '../../../lib/supabase'
+import { releaseNumber } from '../../../lib/wabaCleanup'
 
 export default async function handler(req, res) {
   if (req.method !== 'POST') return res.status(405).json({ error: 'Method not allowed' })
@@ -83,39 +84,31 @@ export default async function handler(req, res) {
     results.steps.push({ step: 'meta_deregister', skipped: 'Bot sem phone_number_id' })
   }
 
-  // 2. Verificação: confirmar que o número não está mais registrado
-  if (bot.phone_number_id && (metaDeregistered || !bot.phone_number_id)) {
+  // 2. Liberação real do número: confere o estado na Meta e, quando o número
+  //    continua vinculado à conta do WhatsApp Business, devolve o passo manual
+  //    (a Meta não permite excluir número por API) em vez de dizer "liberado".
+  let wabaCleanup = null
+  if (bot.phone_number_id) {
     const metaToken = process.env.META_SYSTEM_USER_TOKEN || process.env.WHATSAPP_ACCESS_TOKEN_2
-    if (metaToken) {
-      try {
-        // Tenta buscar o status do número — se deregister retornou erro de "not registered", está confirmado
-        const verifyResp = await fetch(`https://graph.facebook.com/v25.0/${bot.phone_number_id}?fields=verified_name,display_phone_number&access_token=${metaToken}`)
-        const verifyData = await verifyResp.json()
-        
-        if (verifyData.error) {
-          results.steps.push({ step: 'verify_deregister', success: true, message: 'Número não acessível — confirmado descadastrado' })
-        } else {
-          // O número ainda existe na WABA (objeto), mas isso é normal pós-deregister
-          // Vamos tentar deregister de novo pra garantir
-          if (!metaDeregistered) {
-            const retryResp = await fetch(`https://graph.facebook.com/v25.0/${bot.phone_number_id}/deregister`, {
-              method: 'POST',
-              headers: { 'Authorization': `Bearer ${metaToken}` },
-            })
-            const retryData = await retryResp.json()
-            if (retryData.success === true || retryData.error?.error_subcode === 133010) {
-              results.steps.push({ step: 'verify_deregister', success: true, message: 'Deregister confirmado na segunda tentativa' })
-            } else {
-              results.steps.push({ step: 'verify_deregister', success: false, warning: 'Número ainda pode estar registrado', result: retryData })
-            }
-          } else {
-            results.steps.push({ step: 'verify_deregister', success: true, message: 'Deregister já executado com sucesso' })
-          }
-        }
-      } catch (e) {
-        results.steps.push({ step: 'verify_deregister', error: e.message })
-      }
+    try {
+      wabaCleanup = await releaseNumber({
+        phoneNumberId: bot.phone_number_id,
+        wabaId: bot.waba_id || process.env.ARKIEL_SHARED_WABA_ID,
+        token: metaToken,
+      })
+      results.steps.push({
+        step: 'waba_release',
+        success: !wabaCleanup.manual_required,
+        warning: wabaCleanup.manual_required
+          ? 'Número segue vinculado à conta do WhatsApp Business (a Meta não permite excluir por API)'
+          : null,
+        status: wabaCleanup.status,
+      })
+    } catch (e) {
+      results.steps.push({ step: 'waba_release', success: false, error: e.message })
     }
+  } else {
+    results.steps.push({ step: 'waba_release', skipped: 'Bot sem phone_number_id' })
   }
 
   // 3. Fechar conversas abertas
@@ -148,16 +141,23 @@ export default async function handler(req, res) {
     }).eq('id', bot_id)
   }
 
-  // Resumo final
-  const allSuccess = results.steps.every(s => s.success !== false)
+  // Resumo final — a mensagem diz exatamente o que aconteceu na Meta.
+  let message
+  if (wabaCleanup?.manual_required) {
+    message = 'WhatsApp desconectado. O número saiu do ar na API, mas continua vinculado à sua conta do WhatsApp Business — a Meta não permite remover por API. Exclua em WhatsApp Manager → Números de telefone para poder reutilizar o número no app.'
+  } else if (metaDeregistered) {
+    message = 'WhatsApp desconectado e número liberado na Meta.'
+  } else {
+    message = 'WhatsApp desconectado localmente. Verifique os detalhes do deregister na Meta.'
+  }
+  if (!delErr) message += ' O bot vinculado ao número foi excluído.'
+
   return res.status(200).json({
     ok: true,
-    message: (metaDeregistered
-      ? 'WhatsApp desconectado e número liberado da Meta.'
-      : 'WhatsApp desconectado localmente. Verifique os detalhes do deregister na Meta.')
-      + (delErr ? '' : ' O bot vinculado ao número foi excluído.'),
+    message,
     bot_name: bot.name,
     meta_deregistered: metaDeregistered,
+    waba_cleanup: wabaCleanup,
     results,
   })
 }
